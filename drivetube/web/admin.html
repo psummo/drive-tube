@@ -365,7 +365,8 @@ $('potinst').onclick = function(){
 function loadNet(){
   return api('pot').then(function(j){
     var n = j.net || {};
-    $('netcur').textContent = 'in uso: ' + (n.label || 'client predefiniti');
+    $('netcur').textContent = 'in uso: ' + (n.label || 'client predefiniti') +
+      (n.auto && n.auto.length ? ' \u00b7 valide, usate in automatico dopo un 403: ' + n.auto.join('; ') : '');
     $('netpx').textContent = !n.proxy ? '' : n.proxy_ok ? 'proxy attivo: YouTube passa da li\'' : 'proxy NON raggiungibile: uso l\'IP del server';
     $('netpx').className = n.proxy_ok ? 'ok' : 'ko';
     if (document.activeElement !== $('netproxy')) $('netproxy').value = n.proxy || '';

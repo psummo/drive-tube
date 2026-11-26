@@ -11,7 +11,7 @@ import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from .config import UA
 from .context import _bprint
-from .access import ACCESS
+from .access import ACCESS, ACCESS_LOCK, access_save
 from .tools import NODE_MIN, find_node, node_env, node_install, tool_version
 from .netutil import active_proxy, open_url
 from .youtube import run_yt, YT_VARIANTS, yt_cmd, yt_net_label
@@ -313,4 +313,39 @@ def yt_diagnose():
         out.append({"client": n["client"], "ipv4": n["ipv4"], "label": yt_net_label(n),
                     "ok": r["ok"], "token": r["token"], "error": r.get("error", "")})
         _bprint("diagnosi YouTube:", yt_net_label(n), "->", "OK" if r["ok"] else (r.get("error") or "errore"), flush=True)
+    # le configurazioni valide si ricordano: dopo un 403 il player le prova da solo
+    with ACCESS_LOCK:
+        ACCESS["yt_ok"] = [{"client": n["client"], "ipv4": n["ipv4"]} for n, r in zip(nets, res) if r["ok"]]
+        ACCESS["yt_ok_t"] = time.time()
+        access_save()
     return out
+
+
+YT_AUTO_EVERY = 12 * 3600
+
+
+def yt_autopilot():
+    """Fa da solo quello che faceva il pulsante "Trova una configurazione che
+    funziona": all'avvio (se la diagnosi manca o e' vecchia) e ogni 12 ore prova
+    le combinazioni, ricorda le valide e, se quella in uso non passa, passa alla
+    prima valida. Se non ne passa nessuna non cambia niente."""
+    time.sleep(45)  # lascia partire il server PO token
+    while True:
+        try:
+            wait = ACCESS.get("yt_ok_t", 0) + YT_AUTO_EVERY - time.time()
+            if wait > 0:
+                time.sleep(min(wait, 3600))
+                continue
+            res = yt_diagnose()
+            good = [r for r in res if r["ok"]]
+            cur = ACCESS.get("yt") or {}
+            if good and not any((r["client"] or "") == (cur.get("client") or "")
+                                and bool(r["ipv4"]) == bool(cur.get("ipv4")) for r in good):
+                with ACCESS_LOCK:
+                    ACCESS["yt"] = dict(cur, client=good[0]["client"], ipv4=bool(good[0]["ipv4"]))
+                    access_save()
+                _bprint("diagnosi automatica: la configurazione in uso non passava, ora uso",
+                        good[0]["label"], flush=True)
+        except Exception as e:
+            _bprint("diagnosi automatica fallita:", e, flush=True)
+            time.sleep(600)

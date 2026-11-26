@@ -168,6 +168,7 @@ If you share the server, the safest setup is PO token for everyone and cookies f
 ### When YouTube still says "Sign in to confirm you're not a bot"
 That message usually means YouTube distrusts the server's IP address (cloud providers are flagged often), and a PO token alone does not fix it. The admin page's *Rete verso YouTube* (network to YouTube) section helps:
 - **Trova una configurazione che funziona** (find a working setup) tries several combinations of YouTube player client (`tv`, `mweb`, `web_safari`, `web_embedded`, `android_vr`) and IPv4-only, and shows which pass. **Usa questa** (use this) saves one; it applies to every yt-dlp call (`--extractor-args youtube:player_client=...`, `-4`).
+- **Automatic**: you no longer need to press the button. 45 seconds after start (and every 12 hours) drive-tube runs the same diagnosis by itself and remembers the combinations that pass. If the one in use does not pass, it switches to the first that does. When YouTube refuses a stream (403) during playback, the player tries the other valid combinations one after the other instead of a fixed list. Nothing changes if no combination passes. The valid ones are shown next to *in uso* (in use) in the same section.
 - **Proxy**: if nothing passes, route yt-dlp through a connection YouTube trusts, such as a SOCKS proxy on a home network (`socks5://host:port`, also `http://` and `https://`). The diagnosis uses the saved proxy too.
 - Otherwise, cookies (above) for the admin only.
 
@@ -322,6 +323,9 @@ print(search_yt("lofi"))
 **You do not need the `wasm/` folder to use or host drive-tube.** The compiled decoder is already in `drivetube/web/h264.wasm` (served compressed to the browser as `/h264.wasm`). The folder is in the repository only so the decoder can be audited and rebuilt. Do this only if you want to change or update the decoder: `wasm/build.sh` needs clang/lld (15 or later), cmake, ninja, make, git and python3, downloads FFmpeg n7.1 and works in `wasm/.build/` (ignored by git).
 
 ## Changelog
+
+### 15.33
+- **Automatic YouTube network setup**: before, you had to press *Trova una configurazione che funziona* and then *Usa questa* by hand, and after a 403 the player went through a fixed list of clients (`tv`, `web_safari`, `mweb`, `android_vr`) even when some of them could never work from your IP, with the same IPv4 setting for all. Now the diagnosis runs by itself 45 seconds after start and every 12 hours, saves the combinations (client + IPv4) whose stream really downloads, switches to the first valid one if the one in use fails, and after a 403 the player tries only the valid combinations, one after the other. The fixed list is still used until the first diagnosis has run. The admin page shows the valid combinations next to *in uso*.
 
 ### 15.32
 - **Continua a guardare and Ultimi visti**: a sideways-scrolling row at the top of `/home` and `/youtube` with the YouTube videos left halfway (progress bar, time left, opens at the second where you stopped; `/watch?v=` of one of them resumes it too), and a row on `/home` and `/live` with the last TV channels and RaiPlay live channels watched for at least 10 seconds. The player saves the position in the `yt_cont` cookie every 5 seconds, on any tapped link and when the page is left; channels go to `tv_seen`, names and logos to `localStorage`. Finished videos leave the row. Nothing is stored on the server.

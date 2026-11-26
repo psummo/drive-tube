@@ -465,6 +465,28 @@ def net_with_client(client):
     return n
 
 
+def _same_net(a, b):
+    return ((a.get("client") or "") == (b.get("client") or "")
+            and bool(a.get("ipv4")) == bool(b.get("ipv4")))
+
+
+def fallback_nets(cur_net):
+    """Configurazioni (client + IPv4) da provare, una dopo l'altra, quando YouTube
+    rifiuta lo stream. Si usano solo quelle che la diagnosi ha trovato valide
+    (ACCESS["yt_ok"]), senza la configurazione che sta gia' fallendo; se la
+    diagnosi non e' ancora stata fatta si ripiega sull'elenco fisso di client.
+    Il proxy salvato resta quello scelto in admin."""
+    base = dict(ACCESS.get("yt") or {})
+    cur = cur_net or base
+    ok = ACCESS.get("yt_ok")
+    if isinstance(ok, list) and ok:
+        cands = [dict(base, client=o.get("client", ""), ipv4=bool(o.get("ipv4")))
+                 for o in ok if isinstance(o, dict)]
+    else:
+        cands = [net_with_client(c) for c in FALLBACK_CLIENTS]
+    return [n for n in cands if not _same_net(n, cur)]
+
+
 # ---- un singolo video: informazioni e URL degli stream ----
 
 class StreamError(RuntimeError):

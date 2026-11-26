@@ -24,11 +24,11 @@ from .context import (
 from .config import UA
 from .settings import C
 from .youtube import (
-    FALLBACK_CLIENTS,
+    fallback_nets,
+    yt_net_label,
     StreamError,
     channel_of,
     channel_videos,
-    net_with_client,
     related_of,
     stream_urls,
     video_info,
@@ -451,23 +451,23 @@ def watch_ff(gen, p, pos, threads, tail):
         # nuovi subito; dal secondo 403 di fila si prova un altro client
         cands = [(cur_net, False)]
         if forbidden and fails >= 2 and kind() == "yt":
-            cands = [(net_with_client(c), True) for c in FALLBACK_CLIENTS[fails - 2:]]
+            cands = [(n, True) for n in fallback_nets(cur_net)[fails - 2:]]
         lst = None
         for net, alt in cands:
             try:
                 lst = ytdlp_urls(net, quiet=alt)
             except Exception as e:
-                print("riavvio fallito%s: %s" % (" con client " + net["client"] if alt else "", e), flush=True)
+                print("riavvio fallito%s: %s" % (" con " + yt_net_label(net) if alt else "", e), flush=True)
                 continue
             if alt:
-                print("403: provo il client %s" % net["client"], flush=True)
+                print("403: provo %s" % yt_net_label(net), flush=True)
                 state["net"] = net
             break
         if not lst:
             if forbidden and fails >= 2 and kind() == "yt":
                 # nessun client di ripiego ha dato URL: prima il player restava a
                 # girare senza dire niente
-                state["err"] = ("YouTube rifiuta lo stream (403) con tutti i client provati. Riprova tra qualche "
+                state["err"] = ("YouTube rifiuta lo stream (403) con tutte le configurazioni valide provate. Riprova tra qualche "
                                 "minuto; se succede spesso controlla PO token e cookie nella pagina admin.")
                 print(state["err"], flush=True)
             return

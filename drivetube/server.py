@@ -77,6 +77,7 @@ from .potoken import (
     pot_install_plugin,
     pot_status,
     pot_supervisor,
+    yt_autopilot,
     pot_test,
     yt_diagnose,
 )
@@ -1300,7 +1301,8 @@ class Handler(BaseHTTPRequestHandler):
             n = ACCESS.get("yt") or {}
             st["net"] = {"label": yt_net_label(n), "client": n.get("client", ""),
                          "ipv4": bool(n.get("ipv4")), "proxy": n.get("proxy", ""),
-                         "proxy_ok": proxy_alive(n["proxy"]) if n.get("proxy") else None}
+                         "proxy_ok": proxy_alive(n["proxy"]) if n.get("proxy") else None,
+                         "auto": [yt_net_label(dict(o)) for o in (ACCESS.get("yt_ok") or []) if isinstance(o, dict)]}
             self.json_out(st)
             return
         if path == "/admin/api/ytdlp":
@@ -1749,6 +1751,7 @@ def main():
         "attivo" if ADMIN_PASS else "spento (manca YT_ADMIN)"), flush=True)
     threading.Thread(target=janitor, daemon=True).start()
     threading.Thread(target=pot_supervisor, daemon=True).start()
+    threading.Thread(target=yt_autopilot, daemon=True).start()
     start_chunk_proxy()
     threading.Thread(target=refresh_supervisor, daemon=True).start()
     serve_https()
