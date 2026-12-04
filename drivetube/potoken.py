@@ -13,7 +13,8 @@ from .config import UA
 from .context import _bprint
 from .access import ACCESS, ACCESS_LOCK, access_save
 from .tools import NODE_MIN, find_node, node_env, node_install, tool_version
-from .netutil import active_proxy, open_url
+from .netutil import active_proxy
+from .chunkproxy import probe_url
 from .youtube import run_yt, YT_VARIANTS, yt_cmd, yt_net_label
 
 
@@ -274,7 +275,7 @@ def pot_test(net=None):
     if ok:
         # --simulate controlla solo l'estrazione: lo stream vero puo' dare 403
         sok, serr = stream_probe(net)
-        keep.append("stream: " + ("scaricabile" if sok else serr))
+        keep.append("stream: " + (("scaricabile " + serr).strip() if sok else serr))
         if not sok:
             ok, err = False, "stream rifiutato (" + serr + ")"
     return {"ok": ok, "token": tokens, "error": err,
@@ -282,9 +283,13 @@ def pot_test(net=None):
 
 
 def stream_probe(net=None):
-    """Prende l'URL dello stream e ne scarica i primi KB, come fara' ffmpeg."""
+    """Prende gli URL dello stream, con lo stesso formato del player (720p H.264), e ne
+    scarica il primo pezzo passando dal proxy a pezzi, come fara' ffmpeg: video e, se
+    separato, audio. Una prova da 64 KB senza Referer dava OK anche quando il player
+    poi prendeva 403 sui pezzi da 10 MB."""
     try:
-        p = run_yt("-g", "--no-playlist", "-f", "bv*[vcodec^=avc1][height<=360]/b",
+        p = run_yt("-g", "--no-playlist", "-f",
+                   "bv*[vcodec^=avc1][height<=720]+ba/b[vcodec^=avc1][height<=720]/b",
                    "--user-agent", UA, POT_TEST_VIDEO, net=net,
             capture_output=True, text=True, timeout=120,
         )
@@ -292,12 +297,15 @@ def stream_probe(net=None):
         if not urls:
             return False, "nessun URL"
         proxy = active_proxy(((net if net is not None else ACCESS.get("yt")) or {}).get("proxy", ""))
-        r = open_url(urls[0], {"User-Agent": UA, "Range": "bytes=0-65535"}, 20, proxy)
-        r.read(1024)
-        r.close()
-        return True, ""
-    except urllib.error.HTTPError as e:
-        return False, "HTTP %d" % e.code
+        note = ""
+        for u in urls[:2]:
+            if ".m3u8" in u or "/manifest/" in u:
+                continue  # le playlist HLS vanno dirette a ffmpeg, senza proxy a pezzi
+            ok, n = probe_url(u, proxy)
+            if not ok:
+                return False, n
+            note = note or n
+        return True, note
     except Exception as e:
         return False, str(e)[:80]
 

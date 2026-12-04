@@ -1,6 +1,7 @@
 """Proxy locale che scarica un URL HTTP a pezzi da 10 MB (YouTube rallenta le richieste
 lunghe) e riprende da solo se la connessione cade. Generico: non sa nulla di YouTube."""
 import urllib.request
+import urllib.parse
 import re
 import secrets
 import threading
@@ -42,7 +43,8 @@ def px_url(url):
         for k in [k for k, v in _px.items() if now - v["t"] > 6 * 3600]:
             _px.pop(k, None)
         _px[tok] = {"url": url, "t": now, "size": 0, "forbidden": False,
-                    "s": getattr(_tls, "s", None), "slow": 0}
+                    "s": getattr(_tls, "s", None), "slow": 0,
+                    "ref": True, "chunk": CHUNK, "ok": False}
     return "http://127.0.0.1:%d/%s" % (_px_port[0], tok)
 
 
@@ -55,17 +57,80 @@ def px_forbidden(urls):
     return False
 
 
+# Se YouTube risponde 403 gia' al primo pezzo si provano queste varianti, una
+# dopo l'altra: (con Referer?, dimensione del pezzo). Un 403 che passa togliendo
+# il Referer o chiedendo meno byte dice che l'URL e' buono ma YouTube non gradisce
+# la richiesta; se non passa nessuna, l'URL stesso e' rifiutato (PO token, client,
+# indirizzo IP diverso da quello che l'ha chiesto).
+PX_VARIANTS = [(True, CHUNK), (False, CHUNK), (False, 1 << 20), (False, 256 << 10)]
+
+
+def _px_nome(ref, chunk):
+    return "%s, pezzi da %s" % ("con Referer" if ref else "senza Referer",
+                                "%d MB" % (chunk >> 20) if chunk >= (1 << 20) else "%d KB" % (chunk >> 10))
+
+
+def url_traits(url):
+    """Descrizione dell'URL senza dati personali: client, formato, PO token, famiglia
+    dell'indirizzo IP per cui vale (mai l'indirizzo, l'id del video o l'URL)."""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    g = lambda k: (q.get(k) or [""])[0]
+    ip = g("ip")
+    return "client=%s itag=%s pot=%s ip=%s%s" % (
+        g("c") or "?", g("itag") or "?", "si" if g("pot") else "no",
+        "v6" if ":" in ip else ("v4" if ip else "?"), " sabr" if g("sabr") else "")
+
+
+def _px_get(e, a, b):
+    """Una richiesta del pezzo a-b (ridotto alla dimensione scelta per questo stream)."""
+    b = min(b, a + e["chunk"] - 1)
+    headers = {"User-Agent": UA, "Range": "bytes=%d-%d" % (a, b)}
+    if e["ref"]:
+        headers["Referer"] = "https://www.youtube.com/"
+    proxy = e["proxy"] if "proxy" in e else active_proxy((ACCESS.get("yt") or {}).get("proxy", ""))
+    return open_url(e["url"], headers, 20, proxy)
+
+
+def _px_varianti(e, a, b):
+    """Primo pezzo rifiutato con 403: prova le altre varianti e ricorda la prima che passa."""
+    prima = _px_nome(e["ref"], e["chunk"])
+    for ref, chunk in PX_VARIANTS:
+        if (ref, chunk) == (e["ref"], e["chunk"]):
+            continue
+        e["ref"], e["chunk"] = ref, chunk
+        try:
+            r = _px_get(e, a, b)
+        except urllib.error.HTTPError as x:
+            if x.code == 403:
+                continue
+            return None
+        except Exception:
+            return None
+        e["ok"] = True
+        print("stream youtube: 403 %s, passa %s (%s)" % (prima, _px_nome(ref, chunk), url_traits(e["url"])), flush=True)
+        return r
+    e["ref"], e["chunk"] = PX_VARIANTS[0]
+    return None
+
+
 def _px_open(e, a, b):
-    """Apre il pezzo a-b, con 3 tentativi; su 403 si ferma subito. Passa dallo
-    stesso proxy scelto in admin per yt-dlp (http, https o socks5): gli URL di
-    YouTube valgono solo per l'indirizzo che li ha chiesti."""
-    headers = {"User-Agent": UA, "Referer": "https://www.youtube.com/", "Range": "bytes=%d-%d" % (a, b)}
+    """Apre il pezzo a-b, con 3 tentativi; su 403 si ferma subito (al primo pezzo
+    prima prova le varianti). Passa dallo stesso proxy scelto in admin per yt-dlp
+    (http, https o socks5): gli URL di YouTube valgono solo per l'indirizzo che li ha chiesti."""
     err = None
     for i in range(3):
         try:
-            return open_url(e["url"], headers, 20, active_proxy((ACCESS.get("yt") or {}).get("proxy", "")))
+            r = _px_get(e, a, b)
+            e["ok"] = True
+            return r
         except urllib.error.HTTPError as x:
             if x.code == 403:
+                if not e["ok"]:
+                    r = _px_varianti(e, a, b)
+                    if r is not None:
+                        return r
+                    print("stream youtube: 403 anche cambiando Referer e dimensione dei pezzi (%s)"
+                          % url_traits(e["url"]), flush=True)
                 e["forbidden"] = True
                 raise
             err = x
@@ -73,6 +138,26 @@ def _px_open(e, a, b):
             err = x
         time.sleep(1 + i)
     raise err
+
+
+def probe_url(url, proxy=""):
+    """Prova un URL come fara' il player: primo pezzo dal proxy a pezzi, con le sue
+    varianti. (True, nota) se si scarica ("nota" dice la variante che serve, vuota se
+    basta quella normale); (False, errore) altrimenti."""
+    e = {"url": url, "ref": True, "chunk": CHUNK, "ok": False, "forbidden": False, "proxy": proxy}
+    try:
+        r = _px_open(e, 0, CHUNK - 1)
+        try:
+            r.read(1 << 20)  # un pezzo vero, non solo i primi byte
+        finally:
+            r.close()
+    except urllib.error.HTTPError as x:
+        return False, "HTTP %d (%s)" % (x.code, url_traits(url))
+    except Exception as x:
+        return False, str(x)[:80]
+    if (e["ref"], e["chunk"]) != PX_VARIANTS[0]:
+        return True, "solo %s" % _px_nome(e["ref"], e["chunk"])
+    return True, ""
 
 
 SLOW_KBPS = 150  # sotto questa velocita' un pezzo intero da YouTube e' sospetto
@@ -111,7 +196,7 @@ class ChunkProxy(BaseHTTPRequestHandler):
         m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
         start = int(m.group(1)) if m else 0
         end = int(m.group(2)) if m and m.group(2) else None
-        first = start + CHUNK - 1 if end is None else min(start + CHUNK - 1, end)
+        first = start + e["chunk"] - 1 if end is None else min(start + e["chunk"] - 1, end)
         try:
             r = _px_open(e, start, first)
         except urllib.error.HTTPError as x:
@@ -169,7 +254,7 @@ class ChunkProxy(BaseHTTPRequestHandler):
             if r is None:
                 piece_at, piece_from = time.time(), pos
                 try:
-                    r = _px_open(e, pos, min(pos + CHUNK - 1, last))
+                    r = _px_open(e, pos, min(pos + e["chunk"] - 1, last))
                 except Exception as x:
                     print("stream youtube: pezzo da %d non riuscito: %s" % (pos, x), flush=True)
                     return  # ffmpeg si riconnette da qui (o riparte con URL nuovi)
