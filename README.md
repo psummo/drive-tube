@@ -324,6 +324,9 @@ print(search_yt("lofi"))
 
 ## Changelog
 
+### 15.35
+- **Log of how long yt-dlp takes to get the stream URLs**: a slow start was impossible to place (PO token, JavaScript challenge, a 403 followed by fallback clients?). Now each attempt writes `yt-dlp stream: 7.2 s (client mweb, ok)`, so a fallback after a 403 shows up as several lines and each one has its own time.
+
 ### 15.34
 - **The diagnosis now tests the stream the way the player downloads it**: before, it fetched only the first 64 KB of a 360p stream without a `Referer`, while the player asks for 10 MB pieces with one. So the diagnosis could say *OK* for a combination whose real playback then got a 403 on every try (seen on a home server: all clients "OK", every video 403 at 0:00). Now it takes the same 720p H.264 format as the player and downloads a real first piece, video and audio, through the same chunk proxy.
 - **The chunk proxy adapts when the first piece gets a 403**: it retries the same URL without the `Referer`, then with 1 MB and 256 KB pieces, and keeps the first variant that works for that stream. The log says which one passed (`stream youtube: 403 con Referer, pezzi da 10 MB, passa senza Referer, pezzi da 1 MB (...)`). If none passes, the URL itself is refused and the line shows what it is made of, without any personal data: client (`c=`), format (`itag`), whether it carries a PO token, and whether it was issued to an IPv4 or IPv6 address (`client=MWEB itag=18 pot=si ip=v4`). A diagnosis that passes only with a variant reports it next to *stream: scaricabile*.

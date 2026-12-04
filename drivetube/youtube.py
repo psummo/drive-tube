@@ -507,10 +507,14 @@ def stream_urls(page_url, fmt, net=None):
     yt-dlp `fmt`. Solleva StreamError."""
     n = net if net is not None else ACCESS.get("yt")
     client = n.get("client", "") if isinstance(n, dict) else ""
+    t0 = time.time()
     p = run_yt("-g", "--no-playlist", "--user-agent", UA, "-f", fmt, page_url, net=net,
         cookies=False if client in NO_COOKIE_CLIENTS else None,
         text=True, capture_output=True,
     )
+    # quanto ci mette yt-dlp (PO token e sfida JavaScript compresi) a dare gli URL
+    print("yt-dlp stream: %.1f s (%s, %s)" % (time.time() - t0, client or "client predefiniti",
+                                              "ok" if p.returncode == 0 else "errore"), flush=True)
     if p.returncode != 0:
         err = p.stderr or ""
         print(err, flush=True)
