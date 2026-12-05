@@ -264,12 +264,13 @@ def now_pos():
 
 
 def h264_height():
-    return min(C("HEIGHT"), 720)
+    # quella scelta nelle impostazioni (fino a 1080p, il massimo H.264 di YouTube)
+    return C("HEIGHT")
 
 
 def ytdlp_format():
     if state["vmode"] == "h264":
-        # solo H.264 (avc1), video e audio separati; mai sopra i 720p
+        # solo H.264 (avc1), video e audio separati, fino alla risoluzione scelta
         # In coda gli stream unici (video+audio insieme): alcuni client di
         # ripiego (web_safari) hanno solo quelli, in HLS, e senza queste
         # alternative yt-dlp rispondeva "Requested format is not available"

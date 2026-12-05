@@ -21,7 +21,7 @@ SETTINGS = [
      "piu' pesante per la rete; si usa da solo se H.264 non e' disponibile.", 1,
      [(1, "H.264"), (0, "MJPEG")]),
     ("HEIGHT", "Risoluzione", "Altezza del video. Piu' alta e' piu' nitida ma pesa di piu'. "
-     "In H.264 al massimo 720p.", 720,
+     "In H.264 anche 1080p: serve piu' banda e il decoder del browser lavora di piu'.", 720,
      [(360, "360p"), (480, "480p"), (720, "720p"), (1080, "1080p")]),
     ("FPS", "Fluidita'", "Fotogrammi al secondo (solo MJPEG: in H.264 si usano quelli del video).", 15,
      [(10, "10"), (15, "15"), (20, "20"), (25, "25"), (30, "30")]),
