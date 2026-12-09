@@ -14,6 +14,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
+from .basepath import cookie_path, request_base, rewrite_html, strip_base, with_base
 from .config import COOKIES, HEADERS, IS_TERMUX, PORT, SETTINGS_UI, UA, VERSION, feed_cache
 from .context import (
     MAX_PER_CODE,
@@ -302,11 +303,63 @@ def viewers(n):
     return "%.1fk" % (n / 1000.0) if n >= 1000 else str(n)
 
 
+class _HtmlBase:
+    """wfile per le pagine HTML quando l'app sta sotto un prefisso: aggiunge il
+    prefisso agli indirizzi (ogni pagina si scrive con una sola write)."""
+
+    def __init__(self, raw, base):
+        self.raw = raw
+        self.base = base
+
+    def write(self, data):
+        if isinstance(data, (bytes, bytearray)):
+            data = rewrite_html(bytes(data).decode("utf-8", "surrogateescape"), self.base).encode("utf-8", "surrogateescape")
+        return self.raw.write(data)
+
+    def __getattr__(self, k):
+        return getattr(self.raw, k)
+
+
 class Handler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        ok = super().parse_request()
+        # prefisso dell'app dietro un reverse proxy ("" sulla radice), vedi basepath.py
+        self.base = request_base(self.headers) if ok else ""
+        if self.base:
+            # dietro un proxy che non toglie il prefisso: /drivetube/watch -> /watch
+            self.path = strip_base(self.path, self.base)
+        return ok
+
+    def send_response(self, code, message=None):
+        self._html = False
+        if isinstance(self.wfile, _HtmlBase):
+            self.wfile = self.wfile.raw
+        super().send_response(code, message)
+
+    def send_header(self, k, v):
+        base = getattr(self, "base", "")
+        if base:
+            kl = k.lower()
+            if kl == "location":
+                v = with_base(v, base)
+            elif kl == "set-cookie":
+                v = cookie_path(v, base)
+            elif kl == "content-type" and v.startswith("text/html"):
+                self._html = True
+        super().send_header(k, v)
+
     def end_headers(self):
         for k, v in getattr(self, "_extra", []):
             self.send_header(k, v)
+        html_base = getattr(self, "base", "") if getattr(self, "_html", False) else ""
+        if html_base:
+            # la pagina riscritta cambia lunghezza: senza Content-Length (HTTP/1.0,
+            # la connessione si chiude a fine risposta)
+            buf = getattr(self, "_headers_buffer", [])
+            buf[:] = [h for h in buf if not h.lower().startswith(b"content-length:")]
         super().end_headers()
+        if html_base and self.command != "HEAD":
+            self.wfile = _HtmlBase(self.wfile, html_base)
 
     def add_header(self, k, v):
         if not hasattr(self, "_extra"):
@@ -533,6 +586,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/next":
             nxt = next_of_current() or []
+            for n in nxt:
+                if n.get("href"):
+                    n["href"] = with_base(n["href"], self.base)
             body = json.dumps(nxt)
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -1013,7 +1069,7 @@ class Handler(BaseHTTPRequestHandler):
                 favs.remove(drop)
             self.send_response(302)
             self.send_header("Set-Cookie", cookie_hdr(plat.cookie, plat.favs_cookie(favs)))
-            ret = (q.get("ret") or [""])[0]
+            ret = strip_base((q.get("ret") or [""])[0], self.base)
             if not (ret.startswith(plat.path + "?") or ret == plat.path):
                 ret = ("%s?c=%s" % (plat.path, add)) if add else plat.path
             self.send_header("Location", ret)

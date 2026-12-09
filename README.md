@@ -227,6 +227,42 @@ You need a domain name pointing to the machine (a free [DuckDNS](https://www.duc
 
 Port and paths can be changed with `YT_HTTPS_PORT`, `YT_CERT` and `YT_KEY`.
 
+## Behind a reverse proxy, at the root or under a sub-path
+drive-tube works at the root of a domain (`https://tube.example.org/`) and under a sub-path (`https://example.org/drivetube/`), so several apps can share one domain and one certificate. At the root nothing needs to be configured. Under a sub-path the app needs to know its prefix, in one of two ways:
+
+- **`X-Forwarded-Prefix` header** (recommended): the proxy sends it with every request and drive-tube adds the prefix to links, redirects and cookies by itself. Nothing to set in the app.
+- **`YT_BASE_PATH=/drivetube`** in the service environment (`~/.config/drive-tube/env` or `Environment=` in the systemd unit): for proxies that can't add the header. It wins over the header.
+
+The proxy may either strip the prefix or pass it through: both work. Cookies get `Path=/drivetube`, so they don't mix with the other apps on the same domain. Opening port 8090 directly keeps working as before.
+
+Caddy:
+```caddy
+example.org {
+    redir /drivetube /drivetube/
+    handle_path /drivetube/* {
+        reverse_proxy 127.0.0.1:8090 {
+            header_up X-Forwarded-Prefix /drivetube
+            flush_interval -1
+        }
+    }
+}
+```
+
+nginx:
+```nginx
+location = /drivetube { return 301 /drivetube/; }
+location /drivetube/ {
+    proxy_pass http://127.0.0.1:8090/;
+    proxy_set_header X-Forwarded-Prefix /drivetube;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+}
+```
+
+Traefik: a `StripPrefix` middleware for `/drivetube` (it sets `X-Forwarded-Prefix` by itself).
+
+Buffering off (`flush_interval -1`, `proxy_buffering off`) lets audio and video flow as they are produced.
+
 ## Home: live TV, YouTube, Twitch
 After login, `/home` shows a tile for each section, plus *Riprendi* (resume) for whatever was playing. Above the tiles, two rows that scroll sideways: *Continua a guardare* (continue watching) with the YouTube videos left halfway, each with a red progress bar and the time left, opening at the second where you stopped, and *Ultimi visti* (last watched) with the TV channels and RaiPlay live channels watched for at least 10 seconds. The same rows are at the top of `/youtube` (when not searching) and `/live`. Opening a video of the list from anywhere else (`/watch?v=`) also resumes it. A video leaves the row when it is watched to the end (last 30 seconds or 95%); the rows keep the last 12 videos and 10 channels. All of it stays in the browser: the player writes the `yt_cont` cookie (id, second and duration of each video, saved every 5 seconds, when a link is tapped and when the page is left) and `tv_seen` (channel ids), while names and logos go to the browser's `localStorage` (`dt_names`), because in a cookie they would travel with every request. Nothing is written on the server. Each section has its own page, and a bar at the top of every page switches between them Tapping a link, a tile or a section of the bar (or sending a search) shows at once that the page is loading: a moving blue line at the top, the tapped item outlined and, after a moment, a spinner in the middle. Some pages take a few seconds on the server (Twitch/Kick live lists, YouTube, RaiPlay), and without it you could not tell whether the tap had been taken. The same indicator appears when leaving the player and on the search and channel pages; it goes away by itself when you come back with the browser's back button. On the section pages it also stays on while the page is still waiting for its own requests, for example while `/youtube` fetches the suggestions or Twitch/Kick check who is live, so a page that has arrived but is still empty does not look finished:
 - **`/live`, TV in diretta**: channels from one or more M3U playlists, with their logos and a search box. The player's home button goes back to the channel list, and tapping the video shows the next channels of the same list, for quick zapping.
@@ -289,6 +325,7 @@ Available after login:
 | `drivetube/recent.py` | The *Continua a guardare* and *Ultimi visti* rows, drawn from the browser's `yt_cont` and `tv_seen` cookies. |
 | `drivetube/sources.py` | Turns what follows `/watch?v=` into something to play: a YouTube id, `tv.<list>.<channel>`, `rai.<video>`, `rail.<channel>`, `tw.<channel>`, `twv.<video>`, `k.<channel>` or `kv.<channel>~<video>`. |
 | `drivetube/chunkproxy.py` | Local proxy that downloads any HTTP URL in 10 MB pieces and resumes dropped connections. |
+| `drivetube/basepath.py` | Serving under a sub-path behind a reverse proxy: prefix from `YT_BASE_PATH` or `X-Forwarded-Prefix`, added to links, redirects and cookie paths. |
 | `drivetube/player.py` | Playback for each browser session: ties `youtube`, `live`, `raiplay` and `streamers` to `media`, handles start, restarts after errors or 403, pause and cleanup. |
 | `drivetube/server.py` | HTTP server: pages, player API, admin page, start-up. |
 | `drivetube/context.py` | Per-browser sessions, thread context and the privacy-aware log. |
