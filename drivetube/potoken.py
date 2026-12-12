@@ -78,6 +78,10 @@ def pot_server_log(proc):
     try:
         for raw in proc.stdout:
             line = raw.decode("utf-8", "replace").rstrip()
+            # il server prova prima IPv6 (::1) e poi IPv4: senza IPv6 la prima
+            # riga e' un errore innocuo, il server ascolta comunque su 127.0.0.1
+            if "Could not listen on [::1]" in line:
+                continue
             if line and n < 50:
                 _bprint("[pot]", line[:200], flush=True)
                 n += 1
@@ -104,6 +108,46 @@ def pot_start(force=False):
     )
     threading.Thread(target=pot_server_log, args=(_pot["proc"],), daemon=True).start()
     return True
+
+
+def pot_stop():
+    """Ferma il server bgutil avviato da qui. Va fatto prima di un riavvio con
+    execv: il server resterebbe vivo con l'uscita collegata a una pipe che
+    nessuno legge piu', risponderebbe al ping (cosi' il nuovo drive-tube non
+    ne avvia un altro) e morirebbe alla prima richiesta di token, scrivendo
+    nel log (EPIPE). I primi video partivano quindi senza PO token finche' il
+    supervisore, dopo 20-60 s, non lo riavviava."""
+    p = _pot["proc"]
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(timeout=3)
+        except Exception:
+            p.kill()
+    _pot["proc"] = None
+
+
+def pot_ready(timeout=10.0):
+    """Prima di chiedere gli URL a YouTube: se il server bgutil e' installato
+    ma non risponde, lo avvia (o aspetta che finisca di partire) per al massimo
+    `timeout` secondi. Senza il server installato non aspetta."""
+    if not os.path.isfile(POT_MAIN) or _pot["install"].get("running"):
+        return True
+    if pot_ping() is not None:
+        return True
+    try:
+        pot_start(force=time.time() - _pot["last_start"] > 15)
+    except Exception as e:
+        _bprint("server PO token:", e, flush=True)
+        return False
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        time.sleep(0.5)
+        if pot_ping() is not None:
+            _bprint("server PO token pronto dopo %.1f s" % (time.time() - t0), flush=True)
+            return True
+    _bprint("server PO token non risponde: chiedo gli URL senza", flush=True)
+    return False
 
 
 def pot_supervisor():

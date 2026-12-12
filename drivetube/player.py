@@ -322,6 +322,10 @@ def ytdlp_urls(net=None, quiet=False):
             state["err"] = "%s: %s" % (label, e)
             raise RuntimeError(state["err"])
     try:
+        # il PO token serve a yt-dlp gia' dalla prima richiesta: se il server
+        # bgutil sta partendo (o e' caduto) si aspetta che risponda
+        from .potoken import pot_ready
+        pot_ready()
         lst = stream_urls(cur().url, ytdlp_format(), net)
         state["url_cache"] = {"url": cur().url, "fmt": ytdlp_format(), "net": net, "t": time.time(), "urls": lst}
         return lst

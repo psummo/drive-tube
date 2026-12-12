@@ -105,4 +105,9 @@ def restart_self():
         stop_all()
     except Exception:
         pass
+    try:
+        from .potoken import pot_stop
+        pot_stop()
+    except Exception:
+        pass
     os.execv(sys.executable, [sys.executable] + sys.argv)
