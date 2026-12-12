@@ -361,6 +361,11 @@ print(search_yt("lofi"))
 
 ## Changelog
 
+### 15.38
+- **Audio no longer runs ahead after the audio stream reconnects.** On a slow upload (server at home), the player sometimes reconnects the audio stream when no sound has arrived after a few seconds. The server used to carry on from where its queue had got to, so everything the first connection had already sent, still sitting in network and proxy buffers, was lost, while the player placed the new audio at the start again: from then on the sound was ahead of the picture by that amount. Now the player says how far it got, the server sends that stretch again from the last ~4 MB it sent and tells the player where the stream resumes, and an older audio connection stops taking data from the queue.
+- **The sync row in *Diagnostica* tells the truth**: it used to compare the audio clock with the frame on screen, and the video follows exactly that clock, so it said `ok` almost always. It now also says when there is no audio scheduled (`audio senza dati`), how many times the audio was realigned, and the audio output latency, which the video now follows as well.
+- The messages after 12–25 seconds without video no longer point at cookies, which they never checked: they say whether the server already has the video and the connection to the screen is slow, or it is still waiting for YouTube. Real YouTube errors still come from the server as before.
+
 ### 15.37
 - **Works under a sub-path behind a reverse proxy**: one domain can host several apps (`https://example.org/drivetube/`, `https://example.org/other-app/`). The prefix comes from the proxy's `X-Forwarded-Prefix` header or from `YT_BASE_PATH`; links, redirects and cookie paths get it, and requests are accepted with or without it. At the root nothing changes. See [Behind a reverse proxy](#behind-a-reverse-proxy-at-the-root-or-under-a-sub-path).
 

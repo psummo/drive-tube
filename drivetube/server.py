@@ -85,6 +85,9 @@ from .potoken import (
 from .netutil import is_hotspot, local_ipv4, proxy_alive, QuietServer, client_gone
 from .chunkproxy import start_chunk_proxy
 from .media import V_CAP, ffmpeg_alive
+
+# coda audio: chi toglie un pezzo e il conteggio dei byte mandati cambiano insieme
+A_LOCK = threading.Lock()
 from .player import (
     arm_stop,
     cancel_stop,
@@ -879,21 +882,69 @@ class Handler(BaseHTTPRequestHandler):
             # un nuovo collegamento audio (anche un ricollegamento del player)
             # annulla lo spegnimento programmato dalla chiusura del precedente
             cancel_stop()
+            # Un ricollegamento (il player non ha ricevuto audio per qualche
+            # secondo, tipico con poca banda in upload) prima riceveva la coda da
+            # dove era arrivata, non da dove era arrivato il player: tutto quello
+            # che il collegamento precedente aveva gia' tolto dalla coda (ed era
+            # ancora nei buffer di rete o del proxy) spariva, e il player metteva
+            # il primo blocco a X. Da li' il suono andava in anticipo sulle
+            # immagini di quei secondi, senza che la diagnostica se ne accorgesse.
+            # Ora il player dice fin dove ha ricevuto (at, s da X), il server
+            # rimanda quel tratto dagli ultimi pezzi mandati e dice da dove
+            # riparte lo stream (X-Audio-Offset); il collegamento precedente
+            # smette di togliere dati dalla coda.
+            bps = C("AUDIO_KBPS") * 1000 / 8.0
+            try:
+                want = max(0.0, float((q.get("at") or ["0"])[0]))
+            except ValueError:
+                want = 0.0
+            with A_LOCK:
+                state["a_conn"] = mine = state.get("a_conn", 0) + 1
+                sent_all = state.get("a_sent", 0)
+                hist = state["a_hist"]
+                start = min(int(round(want * bps)), sent_all)
+                replay = []
+                if start < sent_all and hist and hist[0][0] <= start:
+                    for b0, c in hist:
+                        if b0 + len(c) > start:
+                            replay.append(c[max(0, start - b0):])
+                else:
+                    start = sent_all
+            offset = start / bps
             self.send_response(200)
             self.send_header("Content-Type", "audio/mpeg")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Audio-Offset", "%.3f" % offset)
             self.end_headers()
             gen = state["gen"]
             sent = 0
-            print("audio: player collegato (in coda %d KB)" % (sum(len(c) for c in list(state["a_q"])) // 1024), flush=True)
+            print("audio: player collegato (in coda %d KB%s)" % (
+                sum(len(c) for c in list(state["a_q"])) // 1024,
+                ", riparte da +%.1fs%s" % (offset, ", %d KB rimandati" % (sum(len(c) for c in replay) // 1024) if replay else "")
+                if offset else ""), flush=True)
             try:
+                for c in replay:
+                    self.wfile.write(c)
+                    sent += len(c)
                 while state["gen"] == gen:
                     if client_gone(self):
                         print("audio: player scollegato dopo %d KB" % (sent // 1024), flush=True)
                         arm_stop("audio client chiuso")
                         return
-                    if state["a_q"]:
-                        c = state["a_q"].popleft()
+                    c = None
+                    with A_LOCK:
+                        if state.get("a_conn") != mine:
+                            print("audio: collegamento sostituito da uno nuovo dopo %d KB" % (sent // 1024), flush=True)
+                            return
+                        if state["a_q"]:
+                            c = state["a_q"].popleft()
+                            hist = state["a_hist"]
+                            hist.append((state.get("a_sent", 0), c))
+                            state["a_sent"] = state.get("a_sent", 0) + len(c)
+                            # circa 4 MB: oltre 8 minuti a 64 kbit/s
+                            while len(hist) > 1024:
+                                hist.popleft()
+                    if c is not None:
                         self.wfile.write(c)
                         sent += len(c)
                     elif state.get("ff_done") == gen:

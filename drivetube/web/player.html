@@ -187,10 +187,19 @@ function pollRate(){
     serverFrames = parseInt(bits[0], 10) || 0;
     var v = parseFloat(p[1]);
     if (!isNaN(v) && v > 0) rateMb = v;
+    // Prima si confrontava solo l'orologio dell'audio con l'ultimo frame: il
+    // video segue proprio quell'orologio, quindi diceva "ok" quasi sempre, anche
+    // con audio mancante, in ritardo per la latenza di uscita o rimesso nel
+    // punto sbagliato. Ora conta anche se c'e' audio in programma e dove.
     var desync = '-';
     if (actx && audioArm && drawnT > 0) {
-      var diff = earTime() - drawnT;
-      desync = Math.abs(diff) > 0.15 ? (diff > 0 ? 'audio avanti ' : 'video avanti ') + Math.abs(diff).toFixed(1) + ' s' : 'ok';
+      var lat = outLat();
+      var diff = earTime() - lat - drawnT;
+      var aAhead = syncOrigin + audioCursor - actx.currentTime;
+      if (audioOn && (!aDiag.sched || aAhead < 0)) desync = 'audio senza dati, il video va da solo';
+      else desync = Math.abs(diff) > 0.15 ? (diff > 0 ? 'audio avanti ' : 'video avanti ') + Math.abs(diff).toFixed(1) + ' s' : 'ok';
+      if (lat > 0.02) desync += ', latenza uscita ' + lat.toFixed(2) + ' s';
+      if (aDiag.jumps) desync += ', audio riallineato ' + aDiag.jumps + ' volte';
     }
     var video = vmode === 'h264' && hs ? 'H.264, pronto ' + Math.max(0, hAhead()).toFixed(0) + ' s' : 'MJPEG, ' + frames.length + ' frame nel browser';
     if (vmode === 'h264' && hs && hs.started && !userPaused && !stalled) {
@@ -490,6 +499,7 @@ function scheduleBuf(buf){
   // invece di far suonare tutto il resto in anticipo rispetto al video
   if (audioArm && actx && buf.dtStart != null && buf.dtStart > audioCursor + 0.05) {
     ui('audio: buco di ' + (buf.dtStart - audioCursor).toFixed(2) + 's, mantengo la sincronia');
+    aDiag.jumps = (aDiag.jumps || 0) + 1;
     audioCursor = buf.dtStart;
   }
   if (!audioArm || !actx) { if (audioHold.length < 120) { audioHold.push(buf); if (actx) audioNext = actx.currentTime + audioHold.reduce(function(s,b){ return s + b.duration; }, 0); } return; }
@@ -537,6 +547,14 @@ function flushHeldAudio(){
 function earTime(){
   if (!actx || !audioArm) return drawnT;
   return actx.currentTime - syncOrigin;
+}
+// ritardo tra l'orologio dell'audio e il suono che esce davvero (scheda audio,
+// Bluetooth, impianto dell'auto). currentTime e' il momento in cui il browser
+// manda il campione, non quello in cui si sente: il video deve seguire il suono.
+function outLat(){
+  if (!actx) return 0;
+  var l = (actx.outputLatency || 0) + (actx.baseLatency || 0);
+  return l > 0 && l < 0.5 ? l : 0;
 }
 function holdEar(){
   var ear = earTime();
@@ -841,7 +859,13 @@ function playAudioStream(url){
     aDiag.kb = 0; aDiag.blk = 0; aDiag.err = 0; aDiag.sched = 0; aDiag.firstData = false; aDiag.firstSched = false;
     var reader = res.body.getReader();
     var st = mp3Chunker();
-    aq = []; aqEnd = 0; aqBusy = false;
+    // da dove riparte lo stream, in s da X: 0 al primo collegamento; dopo un
+    // ricollegamento il punto chiesto con at, o se il server non lo ha piu' il
+    // punto in cui e' la coda: i blocchi vanno messi li' (scheduleBuf salta
+    // l'eventuale buco), non di nuovo a X
+    var off = parseFloat(res.headers.get('X-Audio-Offset')) || 0;
+    if (off > 0) ui('audio: lo stream riprende da +' + off.toFixed(1) + 's');
+    aq = []; aqEnd = off; aqBusy = false;
     function decodeBlk(blk){
       var b = blk.bytes;
       return actx.decodeAudioData(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)).then(function(buf){
@@ -1310,7 +1334,7 @@ function hDecodeNext(){
 function hRawClock(){
   // l'orologio dell'audio vale solo se l'audio e' davvero in programma: senza
   // dati audio (stream che non arriva) il video va per conto suo
-  if (actx && audioOn && audioArm && actx.state !== 'closed' && aDiag.sched > 0) return hs.X + (actx.currentTime - syncOrigin);
+  if (actx && audioOn && audioArm && actx.state !== 'closed' && aDiag.sched > 0) return hs.X + (actx.currentTime - syncOrigin) - outLat();
   return hs.X + (performance.now() - playOrigin) / 1000;
 }
 // L'orologio dell'audio avanza a scatti (blocchi di 10-40 ms in alcuni browser):
@@ -1390,7 +1414,9 @@ function hAudioWatch(){
   hs.audioRetry++;
   ui('audio: nessun dato dopo ' + Math.round((performance.now() - hs.startedAt) / 1000) + 's, ricollego (' + hs.audioRetry + ')');
   var keepOrigin = syncOrigin;
-  audioUrl = '/stream.mp3?t=' + Date.now() + '&r=' + hs.audioRetry;
+  // at: fin dove l'audio e' arrivato qui; il server rimanda da quel punto
+  // quello che il collegamento precedente aveva gia' spedito (e che si e' perso)
+  audioUrl = '/stream.mp3?t=' + Date.now() + '&r=' + hs.audioRetry + '&at=' + aqEnd.toFixed(3);
   playAudioStream(audioUrl);
   syncOrigin = keepOrigin;
   audioArm = true;
@@ -1531,7 +1557,9 @@ function beginH264(my, t0){
     var audioReady = !audioOn || audioHold.length > 0;
     var elapsed = Date.now() - t0;
     if (!hs.pk.length && hs.lastPts < 0 && elapsed > 25000) {
-      showStatus('nessun dato video. controllo cookie nel log');
+      // solo il tempo passato non dice che i cookie non vanno: i problemi veri
+      // con YouTube arrivano da /status (sopra). Qui si dice dove si e' fermi.
+      showStatus(noDataMsg(elapsed));
       return;
     }
     showStatus('caricamento ' + Math.max(0, ahead).toFixed(1) + ' / ' + hStartNeed() + ' s' + (first && ahead >= hStartNeed() && !audioReady ? ', audio' : ''));
@@ -1540,6 +1568,14 @@ function beginH264(my, t0){
       showVideoH();
     }
   }, 200);
+}
+// ancora nessun dato video nel browser: se il server ne ha gia' in coda il
+// collo di bottiglia e' la rete tra server e schermo (upload di casa lento),
+// altrimenti si aspetta ancora YouTube (yt-dlp, primo pezzo dello stream)
+function noDataMsg(ms){
+  var s = Math.round(ms / 1000) + ' s';
+  if (serverFrames > 0) return 'il video e\' pronto sul server ma arriva lentamente (' + s + '): rete lenta tra server e schermo';
+  return 'aspetto ancora YouTube (' + s + '). Se dura piu\' di un minuto guarda il log nella pagina admin';
 }
 function hFallback(why){
   clearInterval(fillWait);
@@ -1607,7 +1643,7 @@ function beginAt(sec){
         return;
       }
       if (!frames.length && Date.now() - t0 > 12000) {
-        showStatus('nessun frame. controllo cookie nel log');
+        showStatus(noDataMsg(Date.now() - t0));
         return;
       }
       var slow = rateMb > 0 && rateMb < 1;

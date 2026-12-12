@@ -88,6 +88,9 @@ def new_state():
         "v_maxpts": None,
         "v_made": 0,
         "a_read": 0,
+        "a_sent": 0,   # byte di MP3 gia' tolti dalla coda e mandati al player (da X)
+        "a_conn": 0,   # numero dell'ultimo collegamento audio: i precedenti si fermano
+        "a_hist": deque(),  # ultimi pezzi mandati (byte iniziale, dati): un ricollegamento riparte da li'
         "fails": 0,
         "rate": 0,
         "is_live": False,

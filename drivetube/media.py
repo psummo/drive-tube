@@ -25,6 +25,8 @@ def stop_ff():
     state["rate"] = 0
     state["v_q"].clear()
     state["a_q"].clear()
+    state["a_sent"] = 0
+    state["a_hist"].clear()
     state["v_evt"].clear()
     state["a_evt"].clear()
 
