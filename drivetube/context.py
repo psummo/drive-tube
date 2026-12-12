@@ -95,6 +95,7 @@ def new_state():
         "rate": 0,
         "is_live": False,
         "title": "",
+        "net_mem": False,  # net e' quella ricordata dall'ultimo video che ha funzionato
         "net": None,  # client/rete che ha funzionato dopo un 403 (solo questa sessione)
     }
 

@@ -11,7 +11,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from .config import UA, COOKIES, feed_cache
 from .context import in_session, print
-from .access import ACCESS, use_cookies
+from .access import ACCESS, ACCESS_LOCK, access_save, use_cookies
 from .tools import find_node, ytdlp_bin
 from .netutil import active_proxy
 
@@ -485,6 +485,52 @@ def fallback_nets(cur_net):
     else:
         cands = [net_with_client(c) for c in FALLBACK_CLIENTS]
     return [n for n in cands if not _same_net(n, cur)]
+
+
+# Ultima configurazione con cui uno stream e' davvero partito (almeno 10 s di
+# video). Il video dopo, anche in un'altra sessione o dopo un riavvio, parte da
+# quella: prima ogni video ripartiva dalla configurazione normale e, se YouTube
+# la rifiutava, rifaceva tutta la catena di 403 e cambi di client (5-7 s di
+# yt-dlp per tentativo, quasi un minuto prima di vedere qualcosa). Dura 12 ore;
+# se quella configurazione fallisce si torna subito alla normale.
+YT_LAST_KEEP = 12 * 3600
+
+
+def remembered_net():
+    """La rete da cui partire per un nuovo video, se diversa da quella normale."""
+    m = ACCESS.get("yt_last")
+    if not isinstance(m, dict) or time.time() - (m.get("t") or 0) > YT_LAST_KEEP:
+        return None
+    base = dict(ACCESS.get("yt") or {})
+    n = dict(base, client=m.get("client") or "", ipv4=bool(m.get("ipv4")))
+    return None if _same_net(n, base) else n
+
+
+def remember_net(net):
+    """Lo stream e' partito con net (None: la configurazione normale)."""
+    base = ACCESS.get("yt") or {}
+    n = net or base
+    with ACCESS_LOCK:
+        old = ACCESS.get("yt_last")
+        if _same_net(n, base):
+            if old is None:
+                return
+            ACCESS.pop("yt_last", None)
+            print("rete YouTube: la configurazione normale funziona di nuovo", flush=True)
+        else:
+            fresh = isinstance(old, dict) and _same_net(old, n) and time.time() - (old.get("t") or 0) < 3600
+            if fresh:
+                return
+            ACCESS["yt_last"] = {"client": n.get("client") or "", "ipv4": bool(n.get("ipv4")), "t": time.time()}
+            if not (isinstance(old, dict) and _same_net(old, n)):
+                print("rete YouTube: i prossimi video partono da %s" % yt_net_label(n), flush=True)
+        access_save()
+
+
+def forget_net():
+    with ACCESS_LOCK:
+        if ACCESS.pop("yt_last", None) is not None:
+            access_save()
 
 
 # ---- un singolo video: informazioni e URL degli stream ----

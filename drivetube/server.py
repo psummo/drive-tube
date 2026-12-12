@@ -1778,6 +1778,8 @@ class Handler(BaseHTTPRequestHandler):
                 cur_net["proxy"] = px
             with ACCESS_LOCK:
                 ACCESS["yt"] = cur_net
+                # una scelta fatta a mano vale piu' dell'ultima che ha funzionato
+                ACCESS.pop("yt_last", None)
                 access_save()
             feed_cache.clear()
             _bprint("admin: rete YouTube ->", yt_net_label(cur_net), flush=True)

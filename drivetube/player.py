@@ -25,6 +25,9 @@ from .config import UA
 from .settings import C
 from .youtube import (
     fallback_nets,
+    forget_net,
+    remember_net,
+    remembered_net,
     yt_net_label,
     StreamError,
     channel_of,
@@ -88,6 +91,7 @@ def set_page(url, src=None):
     # successivo riparte dalla configurazione normale (prima restava, e un
     # client che vuole il PO token, come mweb, faceva fallire anche i video dopo)
     state['net'] = None
+    state['net_mem'] = False
     state['url_cache'] = None
     sthread(fetch_duration).start()
     new_session(0)
@@ -394,6 +398,24 @@ def spawn_ff(gen, pos, vsrc, asrc, askip=0):
         t.start()
     sthread(read_err, p, tail).start()
     sthread(watch_ff, gen, p, pos, threads, tail).start()
+    if kind() == "yt":
+        sthread(note_net_ok, gen, p).start()
+
+
+def note_net_ok(gen, p):
+    # lo stream e' partito davvero (10 s di video da questo ffmpeg): la rete
+    # usata diventa quella da cui partono i prossimi video
+    t0 = time.time()
+    while time.time() - t0 < 120:
+        if state["gen"] != gen or state["ff"] is not p or p.poll() is not None:
+            return
+        if state["v_made"] >= 300:
+            try:
+                remember_net(state.get("net"))
+            except Exception as e:
+                print("rete YouTube non salvata:", e, flush=True)
+            return
+        time.sleep(1)
 
 
 def watch_ff(gen, p, pos, threads, tail):
@@ -446,6 +468,14 @@ def watch_ff(gen, p, pos, threads, tail):
         if forbidden:
             state["url_cache"] = None
         cur_net = state.get("net")
+        if forbidden and state.get("net_mem") and kind() == "yt":
+            # la configurazione ricordata non va piu': si torna subito alla
+            # normale, e da li' la solita catena di ripiego
+            print("403 con %s (ricordata): torno alla configurazione normale" % yt_net_label(cur_net), flush=True)
+            state["net"] = cur_net = None
+            state["net_mem"] = False
+            state["fails"] = fails = 1
+            forget_net()
     time.sleep(min(fails, 5) + 0.5)
     if forbidden or fails >= 2 or not urls:
         # 403: lo stesso URL verrebbe rifiutato di nuovo, se ne prendono di
@@ -517,12 +547,34 @@ def start_ff():
     state["v_drop"] = 0
     pos = int(now_pos())
     net = state.get("net")
+    mem = False
+    if net is None and kind() == "yt":
+        net = remembered_net()
+        if net:
+            state["net"] = net
+            state["net_mem"] = mem = True
+            print("parto da %s (l'ultima che ha funzionato)" % yt_net_label(net), flush=True)
     lock.release()
     try:
         # un salto nel video (o la pagina ricaricata) non chiede di nuovo gli URL
         # a YouTube: yt-dlp costa ogni volta diversi secondi. Se nel frattempo
         # sono scaduti, il 403 li fa riprendere subito (watch_ff)
-        urls = (cached_urls(net) if kind() == "yt" else None) or ytdlp_urls(net)
+        try:
+            urls = (cached_urls(net) if kind() == "yt" else None) or ytdlp_urls(net, quiet=bool(mem))
+        except Exception as e:
+            if not mem:
+                raise
+            # la configurazione ricordata non da' piu' gli URL: si riprova
+            # subito con quella normale e la si dimentica
+            print("%s (ricordata) non va (%s): uso la configurazione normale" % (yt_net_label(net), e), flush=True)
+            forget_net()
+            net = None
+            urls = ytdlp_urls(None)
+            lock.acquire()
+            if state["gen"] == gen:
+                state["net"] = None
+                state["net_mem"] = False
+            lock.release()
     except Exception:
         lock.acquire()
         if state["gen"] == gen:
