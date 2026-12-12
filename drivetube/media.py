@@ -320,9 +320,20 @@ def ffmpeg_cmd(vsrc, asrc, pos, generic=False, live=False, ua=None, headers=""):
     else:
         cmd += net + ["-i", asrc]
         amap = "1:a:0"
+    # Il player mette il byte 0 dell'MP3 a `pos` e conta il tempo dai byte, mentre
+    # il video lo mette dove dicono i suoi tempi. Senza riempire, l'audio partiva
+    # dal primo campione che arriva: con gli stream HLS dei client di ripiego
+    # (mweb, web_embedded) i tempi partono da ~1.4 s e non da 0, e i pezzi
+    # rifiutati con 403 che ffmpeg salta lasciano un buco: in entrambi i casi il
+    # suono andava avanti rispetto alle immagini (in una prova: 1.4 s, e 9.4 s con
+    # quattro pezzi mancanti), e "Risincronizza" non serviva. aresample riempie di
+    # silenzio l'inizio fino ai tempi del video e ogni buco, cosi' byte e tempi
+    # dell'audio restano allineati con quelli del video.
+    first = int(round(pos * 48000)) if not generic and state["vmode"] == "h264" else 0
     # niente tag ID3 ne' header Xing: lo stream audio si puo' riprendere a meta'
     aout = [
         "-map", amap, "-vn",
+        "-af", "aresample=async=1:min_hard_comp=0.1:first_pts=%d" % first,
         "-c:a", "libmp3lame", "-b:a", "%dk" % C("AUDIO_KBPS"), "-ar", "48000",
         "-id3v2_version", "0", "-write_xing", "0",
         "-f", "mp3", cur().fifo_a,
