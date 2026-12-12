@@ -292,6 +292,12 @@ def ffmpeg_cmd(vsrc, asrc, pos, generic=False, live=False, ua=None, headers=""):
             "-ss", "%.3f" % pos, "-readrate", "16",
             "-reconnect", "1", "-reconnect_streamed", "1",
             "-reconnect_on_network_error", "1",
+            # un 403 a meta' (YouTube che rifiuta il client da questo IP dopo il
+            # primo pezzo) non passa riprovando lo stesso URL: prima ffmpeg
+            # aspettava 1, 3, 7, 15... s fino a 2 minuti prima di arrendersi, con
+            # lo schermo fermo. Cosi' esce dopo un paio di tentativi rapidi e
+            # watch_ff prende URL nuovi o passa a un altro client.
+            "-reconnect_delay_max", "2",
         ]
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin", "-y"] + net + ["-i", vsrc]
     if state["vmode"] == "h264":

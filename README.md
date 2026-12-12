@@ -361,6 +361,9 @@ print(search_yt("lofi"))
 
 ## Changelog
 
+### 15.41
+- **A stream that YouTube cuts with 403 halfway no longer freezes the screen for minutes.** When YouTube accepts the first piece of a stream and then refuses the rest from this address (seen with the `visionos` client of yt-dlp's default set, which does not use a PO token), ffmpeg used to retry the same URL after 1, 3, 7, 15... seconds, up to 2 minutes. It now gives up after about a second, so drive-tube immediately gets fresh URLs and then moves on to the other clients.
+
 ### 15.40
 - **PO token ready from the first video after a restart from the admin page.** The restart replaces the drive-tube process, but the PO token server it had started stayed alive, writing its log into a pipe nobody read any more: it still answered the health check, so the new drive-tube did not start its own, and it died at its first token request (broken pipe). The first streams went out without a token (`pot=no`) until the supervisor restarted it 20–60 s later. Now the server is stopped before the restart, and before asking YouTube for a video's streams drive-tube starts the PO token server if it is installed but not answering, waiting up to 10 seconds for it.
 - The harmless `Could not listen on [::1]:4416` line (no IPv6 on the machine; the server listens on 127.0.0.1) no longer appears in the log.
